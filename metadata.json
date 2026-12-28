@@ -1,0 +1,6 @@
+{
+  "name": "Xtream Core",
+  "description": "Painel administrativo profissional estilo Xtream Codes para gerenciamento de assinantes, fontes de canais ao vivo (HLS/M3U/RTMP), buquês e reprodução de streaming ao vivo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

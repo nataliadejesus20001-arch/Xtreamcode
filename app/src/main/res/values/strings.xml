@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Xtream Core</string>
+    <string name="nav_dashboard">Painel</string>
+    <string name="nav_channels">Canais</string>
+    <string name="nav_subscribers">Assinantes</string>
+    <string name="nav_bouquets">Buquês</string>
+    <string name="nav_settings">Ajustes</string>
+    <string name="sign_in_google">Entrar com Google</string>
+    <string name="sign_out">Sair</string>
+    <string name="auth_tagline">Painel administrativo profissional Xtream Codes com gerenciamento de assinantes, buquês e streaming ao vivo.</string>
+    <string name="live_badge">AO VIVO</string>
+    <string name="copied_clipboard">Copiado para a área de transferência</string>
+    <string name="error_generic">Ocorreu um erro inesperado</string>
+    <string name="action_save">Salvar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_delete">Excluir</string>
+    <string name="action_close">Fechar</string>
+</resources>

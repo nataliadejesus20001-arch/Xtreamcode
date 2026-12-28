@@ -1,0 +1,285 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidStringList(list, maxItems) {
+      return list is list &&
+             list.size() <= maxItems &&
+             (list.size() == 0 || list[0] is string);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidPanelConfig(data) {
+      return data.serverName is string && data.serverName.size() >= 2 && data.serverName.size() <= 60 &&
+             data.serverHost is string && data.serverHost.size() >= 4 && data.serverHost.size() <= 200 &&
+             data.serverPort is int && data.serverPort >= 1 && data.serverPort <= 65535 &&
+             data.rtmpPort is int && data.rtmpPort >= 1 && data.rtmpPort <= 65535 &&
+             data.defaultOutputFormat in ['m3u8', 'ts', 'rtmp'] &&
+             data.maxTotalConnections is int && data.maxTotalConnections >= 1 && data.maxTotalConnections <= 100000 &&
+             data.autoExpireEnabled is bool &&
+             data.defaultTrialHours is int && data.defaultTrialHours >= 1 && data.defaultTrialHours <= 168 &&
+             (!('webhookUrl' in data) || (data.webhookUrl is string && data.webhookUrl.size() <= 500)) &&
+             (!('externalAccessEnabled' in data) || data.externalAccessEnabled is bool) &&
+             (!('externalHost' in data) || (data.externalHost is string && data.externalHost.size() <= 200)) &&
+             (!('externalPort' in data) || (data.externalPort is int && data.externalPort >= 1 && data.externalPort <= 65535)) &&
+             (!('useHttpsExternal' in data) || data.useHttpsExternal is bool) &&
+             (!('panelLoginRequired' in data) || data.panelLoginRequired is bool) &&
+             (!('panelUsername' in data) || (data.panelUsername is string && data.panelUsername.size() >= 3 && data.panelUsername.size() <= 40)) &&
+             (!('panelPasswordHash' in data) || (data.panelPasswordHash is string && data.panelPasswordHash.size() <= 128)) &&
+             (!('panelPasswordSalt' in data) || (data.panelPasswordSalt is string && data.panelPasswordSalt.size() <= 64));
+    }
+
+    function isValidChannelCategory(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 9999 &&
+             data.categoryType in ['LIVE', 'VOD', 'SERIES'];
+    }
+
+    function isValidChannelStream(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.streamUrl is string && data.streamUrl.size() >= 5 && data.streamUrl.size() <= 1000 &&
+             (!('backupUrl' in data) || (data.backupUrl is string && data.backupUrl.size() <= 1000)) &&
+             (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 1000)) &&
+             data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 128 &&
+             data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 60 &&
+             (!('epgChannelId' in data) || (data.epgChannelId is string && data.epgChannelId.size() <= 120)) &&
+             data.streamType in ['HLS', 'MPEG_TS', 'RTMP', 'DASH', 'MP4'] &&
+             data.status in ['ONLINE', 'STANDBY', 'OFFLINE'] &&
+             data.bitrateKbps is int && data.bitrateKbps >= 0 && data.bitrateKbps <= 100000 &&
+             data.resolution in ['4K', 'FHD', 'HD', 'SD'] &&
+             data.activeViewers is int && data.activeViewers >= 0 && data.activeViewers <= 100000 &&
+             data.transcodeEnabled is bool &&
+             data.recordEnabled is bool;
+    }
+
+    function isValidBouquet(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+             isValidStringList(data.channelIds, 500) &&
+             data.activeEnabled is bool;
+    }
+
+    function isValidSubscriberLine(data) {
+      return data.username is string && data.username.size() >= 3 && data.username.size() <= 40 &&
+             data.username.matches('^[a-zA-Z0-9_.\\-]+$') &&
+             data.password is string && data.password.size() >= 4 && data.password.size() <= 64 &&
+             (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 100)) &&
+             (!('contactNote' in data) || (data.contactNote is string && data.contactNote.size() <= 200)) &&
+             data.status in ['ACTIVE', 'TRIAL', 'EXPIRED', 'BANNED'] &&
+             data.maxConnections is int && data.maxConnections >= 1 && data.maxConnections <= 20 &&
+             data.activeConnections is int && data.activeConnections >= 0 && data.activeConnections <= 20 &&
+             data.expiresAtEpochMs is int && data.expiresAtEpochMs >= 0 &&
+             isValidStringList(data.bouquetIds, 50) &&
+             data.outputFormat in ['m3u8', 'ts', 'rtmp'] &&
+             data.autoRenewEnabled is bool &&
+             (!('allowedIps' in data) || (data.allowedIps is string && data.allowedIps.size() <= 300));
+    }
+
+    function isValidActivityLog(data) {
+      return data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+             data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 300 &&
+             data.severity in ['INFO', 'SUCCESS', 'WARNING', 'ERROR'];
+    }
+
+    // --- User-Scoped Multi-Tenant Collections ---
+    match /users/{userId} {
+
+      // 1. Panel Settings (/users/{userId}/settings/panel)
+      match /settings/{configId} {
+        allow get: if isOwner(userId) && isValidId(configId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(configId) &&
+                         isValidPanelConfig(incoming()) &&
+                         incoming().keys().hasAll([
+                           'serverName', 'serverHost', 'serverPort', 'rtmpPort',
+                           'defaultOutputFormat', 'maxTotalConnections',
+                           'autoExpireEnabled', 'defaultTrialHours', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'serverName', 'serverHost', 'serverPort', 'rtmpPort',
+                           'defaultOutputFormat', 'maxTotalConnections',
+                           'autoExpireEnabled', 'defaultTrialHours', 'webhookUrl',
+                           'externalAccessEnabled', 'externalHost', 'externalPort', 'useHttpsExternal',
+                           'panelLoginRequired', 'panelUsername', 'panelPasswordHash', 'panelPasswordSalt',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+        allow update: if isOwner(userId) &&
+                         isValidId(configId) &&
+                         isValidPanelConfig(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'serverName', 'serverHost', 'serverPort', 'rtmpPort',
+                           'defaultOutputFormat', 'maxTotalConnections',
+                           'autoExpireEnabled', 'defaultTrialHours', 'webhookUrl',
+                           'externalAccessEnabled', 'externalHost', 'externalPort', 'useHttpsExternal',
+                           'panelLoginRequired', 'panelUsername', 'panelPasswordHash', 'panelPasswordSalt',
+                           'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(configId);
+      }
+
+      // 2. Categories (/users/{userId}/categories/{categoryId})
+      match /categories/{categoryId} {
+        allow get: if isOwner(userId) && isValidId(categoryId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(categoryId) &&
+                         isValidChannelCategory(incoming()) &&
+                         incoming().keys().hasAll(['name', 'sortOrder', 'categoryType', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'sortOrder', 'categoryType', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+        allow update: if isOwner(userId) &&
+                         isValidId(categoryId) &&
+                         isValidChannelCategory(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'sortOrder', 'categoryType', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(categoryId);
+      }
+
+      // 3. Channel Streams (/users/{userId}/channels/{channelId})
+      match /channels/{channelId} {
+        allow get: if isOwner(userId) && isValidId(channelId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(channelId) &&
+                         isValidChannelStream(incoming()) &&
+                         incoming().keys().hasAll([
+                           'name', 'streamUrl', 'categoryId', 'categoryName',
+                           'streamType', 'status', 'bitrateKbps', 'resolution',
+                           'activeViewers', 'transcodeEnabled', 'recordEnabled',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'name', 'streamUrl', 'backupUrl', 'logoUrl',
+                           'categoryId', 'categoryName', 'epgChannelId',
+                           'streamType', 'status', 'bitrateKbps', 'resolution',
+                           'activeViewers', 'transcodeEnabled', 'recordEnabled',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+        allow update: if isOwner(userId) &&
+                         isValidId(channelId) &&
+                         isValidChannelStream(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'streamUrl', 'backupUrl', 'logoUrl',
+                           'categoryId', 'categoryName', 'epgChannelId',
+                           'streamType', 'status', 'bitrateKbps', 'resolution',
+                           'activeViewers', 'transcodeEnabled', 'recordEnabled',
+                           'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(channelId);
+      }
+
+      // 4. Bouquets (/users/{userId}/bouquets/{bouquetId})
+      match /bouquets/{bouquetId} {
+        allow get: if isOwner(userId) && isValidId(bouquetId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(bouquetId) &&
+                         isValidBouquet(incoming()) &&
+                         incoming().keys().hasAll(['name', 'channelIds', 'activeEnabled', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'description', 'channelIds', 'activeEnabled', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+        allow update: if isOwner(userId) &&
+                         isValidId(bouquetId) &&
+                         isValidBouquet(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'description', 'channelIds', 'activeEnabled', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(bouquetId);
+      }
+
+      // 5. Subscribers (/users/{userId}/subscribers/{subscriberId})
+      match /subscribers/{subscriberId} {
+        allow get: if isOwner(userId) && isValidId(subscriberId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(subscriberId) &&
+                         isValidSubscriberLine(incoming()) &&
+                         incoming().keys().hasAll([
+                           'username', 'password', 'status', 'maxConnections',
+                           'activeConnections', 'expiresAtEpochMs', 'bouquetIds',
+                           'outputFormat', 'autoRenewEnabled', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'username', 'password', 'fullName', 'contactNote',
+                           'status', 'maxConnections', 'activeConnections',
+                           'expiresAtEpochMs', 'bouquetIds', 'outputFormat',
+                           'autoRenewEnabled', 'allowedIps', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+        allow update: if isOwner(userId) &&
+                         isValidId(subscriberId) &&
+                         isValidSubscriberLine(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'username', 'password', 'fullName', 'contactNote',
+                           'status', 'maxConnections', 'activeConnections',
+                           'expiresAtEpochMs', 'bouquetIds', 'outputFormat',
+                           'autoRenewEnabled', 'allowedIps', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(subscriberId);
+      }
+
+      // 6. Immutable Activity Logs (/users/{userId}/logs/{logId})
+      match /logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         isValidActivityLog(incoming()) &&
+                         incoming().keys().hasAll(['action', 'detail', 'severity', 'createdAt']) &&
+                         incoming().keys().hasOnly(['action', 'detail', 'severity', 'createdAt']) &&
+                         isValidTimestamp(incoming().createdAt);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+    }
+  }
+}

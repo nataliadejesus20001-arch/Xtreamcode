@@ -1,0 +1,142 @@
+{
+  "entities": {
+    "PanelConfig": {
+      "title": "PanelConfig",
+      "description": "Configuração do servidor Xtream Codes do administrador.",
+      "type": "object",
+      "properties": {
+        "serverName": { "type": "string", "description": "Nome exibido do servidor" },
+        "serverHost": { "type": "string", "description": "Host ou URL base do servidor IPTV" },
+        "serverPort": { "type": "integer", "description": "Porta HTTP/HTTPS" },
+        "rtmpPort": { "type": "integer", "description": "Porta RTMP" },
+        "defaultOutputFormat": { "type": "string", "enum": ["m3u8", "ts", "rtmp"] },
+        "maxTotalConnections": { "type": "integer", "description": "Limite global de conexões simultâneas" },
+        "autoExpireEnabled": { "type": "boolean", "description": "Expiração automática de assinantes" },
+        "defaultTrialHours": { "type": "integer", "description": "Duração padrão de teste grátis em horas" },
+        "webhookUrl": { "type": "string", "description": "URL opcional para notificações automáticas" },
+        "externalAccessEnabled": { "type": "boolean", "description": "Habilita acesso externo via 4G/Wi-Fi" },
+        "externalHost": { "type": "string", "description": "Domínio DDNS ou IP público para acesso externo" },
+        "externalPort": { "type": "integer", "description": "Porta externa mapeada (NAT/Proxy)" },
+        "useHttpsExternal": { "type": "boolean", "description": "Usar HTTPS para links externos" },
+        "panelLoginRequired": { "type": "boolean", "description": "Exigir login por usuário/senha do painel ao abrir" },
+        "panelUsername": { "type": "string", "description": "Usuário operador do painel" },
+        "panelPasswordHash": { "type": "string", "description": "Hash SHA-256 com salt da senha do operador" },
+        "panelPasswordSalt": { "type": "string", "description": "Salt aleatório da senha do operador" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Timestamp do servidor via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Timestamp do servidor via FieldValue.serverTimestamp()" }
+      },
+      "required": ["serverName", "serverHost", "serverPort", "rtmpPort", "defaultOutputFormat", "maxTotalConnections", "autoExpireEnabled", "defaultTrialHours", "createdAt", "updatedAt"]
+    },
+    "ChannelCategory": {
+      "title": "ChannelCategory",
+      "description": "Categoria para organizar fontes de canais ao vivo, VOD ou séries.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "categoryType": { "type": "string", "enum": ["LIVE", "VOD", "SERIES"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "sortOrder", "categoryType", "createdAt", "updatedAt"]
+    },
+    "ChannelStream": {
+      "title": "ChannelStream",
+      "description": "Fonte de canal de streaming ao vivo gerenciada no painel.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "streamUrl": { "type": "string" },
+        "backupUrl": { "type": "string" },
+        "logoUrl": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "categoryName": { "type": "string" },
+        "epgChannelId": { "type": "string" },
+        "streamType": { "type": "string", "enum": ["HLS", "MPEG_TS", "RTMP", "DASH", "MP4"] },
+        "status": { "type": "string", "enum": ["ONLINE", "STANDBY", "OFFLINE"] },
+        "bitrateKbps": { "type": "integer" },
+        "resolution": { "type": "string", "enum": ["4K", "FHD", "HD", "SD"] },
+        "activeViewers": { "type": "integer" },
+        "transcodeEnabled": { "type": "boolean" },
+        "recordEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "streamUrl", "categoryId", "categoryName", "streamType", "status", "bitrateKbps", "resolution", "activeViewers", "transcodeEnabled", "recordEnabled", "createdAt", "updatedAt"]
+    },
+    "Bouquet": {
+      "title": "Bouquet",
+      "description": "Pacote (buquê) de canais atribuído a assinantes.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "channelIds": { "type": "string", "description": "Lista limitada de IDs de canais (array até 500 itens)" },
+        "activeEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "channelIds", "activeEnabled", "createdAt", "updatedAt"]
+    },
+    "SubscriberLine": {
+      "title": "SubscriberLine",
+      "description": "Linha de assinante Xtream Codes com credenciais, validade e limites.",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string" },
+        "password": { "type": "string" },
+        "fullName": { "type": "string" },
+        "contactNote": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "TRIAL", "EXPIRED", "BANNED"] },
+        "maxConnections": { "type": "integer" },
+        "activeConnections": { "type": "integer" },
+        "expiresAtEpochMs": { "type": "integer" },
+        "bouquetIds": { "type": "string", "description": "Lista limitada de IDs de buquês (array até 50 itens)" },
+        "outputFormat": { "type": "string", "enum": ["m3u8", "ts", "rtmp"] },
+        "autoRenewEnabled": { "type": "boolean" },
+        "allowedIps": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "password", "status", "maxConnections", "activeConnections", "expiresAtEpochMs", "bouquetIds", "outputFormat", "autoRenewEnabled", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Registro imutável de ações administrativas automatizadas.",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string" },
+        "detail": { "type": "string" },
+        "severity": { "type": "string", "enum": ["INFO", "SUCCESS", "WARNING", "ERROR"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["action", "detail", "severity", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{configId}": {
+      "schema": { "$ref": "#/entities/PanelConfig" },
+      "description": "Configuração do painel Xtream Core do operador autenticado."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ChannelCategory" },
+      "description": "Categorias de canais do operador autenticado."
+    },
+    "/users/{userId}/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/ChannelStream" },
+      "description": "Fontes de canais ao vivo do operador autenticado."
+    },
+    "/users/{userId}/bouquets/{bouquetId}": {
+      "schema": { "$ref": "#/entities/Bouquet" },
+      "description": "Buquês de canais do operador autenticado."
+    },
+    "/users/{userId}/subscribers/{subscriberId}": {
+      "schema": { "$ref": "#/entities/SubscriberLine" },
+      "description": "Linhas de assinantes Xtream Codes do operador autenticado."
+    },
+    "/users/{userId}/logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Histórico de auditoria do painel do operador autenticado."
+    }
+  }
+}
