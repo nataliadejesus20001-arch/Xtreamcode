@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -22,9 +24,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -69,8 +73,11 @@ fun SettingsScreen(
     userId: String,
     publicIp: String?,
     isFetchingIp: Boolean,
+    isTestingWebhook: Boolean = false,
     isBusy: Boolean,
     onDetectPublicIp: ((String) -> Unit) -> Unit,
+    onTestWebhook: (String) -> Unit = {},
+    onBuildBackupJson: () -> String = { "{}" },
     onSaveConfig: (PanelConfig) -> Unit,
     onLockPanel: () -> Unit,
     onCopyText: (String, String) -> Unit,
@@ -80,6 +87,23 @@ fun SettingsScreen(
     val colors = LocalBroadcastColors.current
     val networkStatus = remember(context) { NetworkHelper.getNetworkStatus(context) }
     val remoteConfig = (panelConfigState as? UiState.Success)?.data ?: PanelConfig()
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val json = onBuildBackupJson()
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                onCopyText(json, "Backup JSON salvo com sucesso!")
+            }.onFailure {
+                onCopyText(json, "Erro ao salvar arquivo — backup copiado.")
+            }
+        }
+    }
 
     var serverName by remember { mutableStateOf(remoteConfig.serverName) }
     var serverHost by remember { mutableStateOf(remoteConfig.serverHost) }
@@ -104,7 +128,13 @@ fun SettingsScreen(
 
     var localError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(remoteConfig.updatedAt, remoteConfig.serverHost, remoteConfig.serverName) {
+    LaunchedEffect(
+        remoteConfig.updatedAt,
+        remoteConfig.serverHost,
+        remoteConfig.serverName,
+        remoteConfig.externalAccessEnabled,
+        remoteConfig.panelLoginRequired
+    ) {
         serverName = remoteConfig.serverName
         serverHost = remoteConfig.serverHost
         serverPort = remoteConfig.serverPort.toString()
@@ -193,8 +223,8 @@ fun SettingsScreen(
                     if (remoteConfig.hasPanelCredentials()) {
                         OutlinedButton(
                             onClick = onLockPanel,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            modifier = Modifier.height(40.dp).testTag("lock_panel_button")
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier.height(48.dp).testTag("lock_panel_button")
                         ) {
                             Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
@@ -513,14 +543,34 @@ fun SettingsScreen(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = webhookUrl,
-                        onValueChange = { webhookUrl = it },
-                        label = { Text("Webhook de notificação (opcional)") },
-                        placeholder = { Text("https://api.seusistema.com/webhook") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = webhookUrl,
+                            onValueChange = { webhookUrl = it },
+                            label = { Text("Webhook de notificação (opcional)") },
+                            placeholder = { Text("https://api.seusistema.com/webhook") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = { onTestWebhook(webhookUrl) },
+                            enabled = webhookUrl.isNotBlank() && !isTestingWebhook,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(52.dp).testTag("test_webhook_button")
+                        ) {
+                            if (isTestingWebhook) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.Send, contentDescription = "Testar webhook", modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Testar", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -666,6 +716,40 @@ fun SettingsScreen(
                     val apiPhp = "$activeBaseUrl/player_api.php?username=USER&password=PASS"
                     MonoCopyBox("Playlist M3U Plus", getPhp, onCopy = { onCopyText(getPhp, "Template get.php copiado!") })
                     MonoCopyBox("Player API JSON", apiPhp, onCopy = { onCopyText(apiPhp, "Template player_api.php copiado!") })
+                }
+            }
+        }
+
+        // Backup & Export card
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, colors.borderSubtle),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 720.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Backup e Exportação do Painel",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Salve um arquivo JSON completo com configurações, categorias, canais, buquês e assinantes (senhas e hashes ficam protegidos e fora do arquivo).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = { exportBackupLauncher.launch("xtream_core_backup.json") },
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("export_backup_json_button")
+                    ) {
+                        Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Exportar Backup JSON", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

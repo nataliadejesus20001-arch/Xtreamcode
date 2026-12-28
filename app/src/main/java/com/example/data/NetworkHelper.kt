@@ -5,8 +5,10 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -295,6 +297,43 @@ object NetworkHelper {
                     channels = channels
                 )
             )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- Real Webhook HTTP POST (Automation Notifications) ---
+    suspend fun sendWebhook(
+        webhookUrl: String,
+        event: String,
+        detail: String,
+        serverName: String
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        try {
+            val clean = webhookUrl.trim()
+            require(clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
+                "URL de webhook inválida (use http:// ou https://)."
+            }
+            val payload = JSONObject().apply {
+                put("event", event)
+                put("detail", detail)
+                put("server", serverName)
+                put("source", "Xtream Core")
+                put("timestamp", System.currentTimeMillis())
+            }.toString()
+            val body = payload.toRequestBody("application/json; charset=utf-8".toMediaType())
+            val req = Request.Builder()
+                .url(clean)
+                .post(body)
+                .header("User-Agent", "XtreamCore/2.4")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    Result.success(resp.code)
+                } else {
+                    Result.failure(IllegalStateException("Webhook respondeu HTTP ${resp.code}"))
+                }
+            }
         } catch (e: Exception) {
             Result.failure(e)
         }

@@ -16,10 +16,18 @@ import com.example.data.StreamStatus
 import com.example.data.SubscriberLine
 import com.example.data.SubscriberStatus
 import com.example.data.XtreamRepository
+import com.example.data.BackupHelper
 import com.example.data.friendlyMessage
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -77,6 +85,15 @@ class XtreamViewModel(
 
     private val _isFetchingIp = MutableStateFlow(false)
     val isFetchingIp: StateFlow<Boolean> = _isFetchingIp.asStateFlow()
+
+    private val _isProbingAll = MutableStateFlow(false)
+    val isProbingAll: StateFlow<Boolean> = _isProbingAll.asStateFlow()
+
+    private val _probeProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val probeProgress: StateFlow<Pair<Int, Int>?> = _probeProgress.asStateFlow()
+
+    private val _isTestingWebhook = MutableStateFlow(false)
+    val isTestingWebhook: StateFlow<Boolean> = _isTestingWebhook.asStateFlow()
 
     private fun <T> Flow<T>.toUiState(tag: String, label: String): StateFlow<UiState<T>> =
         this.map<T, UiState<T>> { UiState.Success(it) }
@@ -265,6 +282,132 @@ class XtreamViewModel(
         }
     }
 
+    fun probeAllChannels(updateStatusInCloud: Boolean = true) {
+        if (_isProbingAll.value) return
+        val channels = (channelsState.value as? UiState.Success)?.data.orEmpty()
+        if (channels.isEmpty()) {
+            notifyMessage("Nenhum canal cadastrado para testar.")
+            return
+        }
+        val targets = channels.filter { it.streamType != "RTMP" }.ifEmpty { channels }
+        viewModelScope.launch {
+            _isProbingAll.value = true
+            _probeProgress.value = 0 to targets.size
+            val done = AtomicInteger(0)
+            val semaphore = Semaphore(4)
+            val resultPairs = coroutineScope {
+                targets.map { ch ->
+                    async {
+                        semaphore.withPermit {
+                            val res = NetworkHelper.probeStreamUrl(ch.streamUrl)
+                            _probeProgress.value = done.incrementAndGet() to targets.size
+                            ch to res
+                        }
+                    }
+                }.awaitAll()
+            }
+            val newMap = _probeResults.value.toMutableMap()
+            val statusUpdates = mutableMapOf<String, StreamStatus>()
+            var onlineCount = 0
+            var offlineCount = 0
+            resultPairs.forEach { (ch, res) ->
+                newMap[ch.id] = res
+                if (res.contentType != "RTMP") {
+                    val targetStatus = if (res.reachable) StreamStatus.ONLINE else StreamStatus.OFFLINE
+                    if (res.reachable) onlineCount++ else offlineCount++
+                    if (updateStatusInCloud && ch.status != targetStatus.name) {
+                        statusUpdates[ch.id] = targetStatus
+                    }
+                }
+            }
+            _probeResults.value = newMap
+            if (statusUpdates.isNotEmpty()) {
+                repository.batchUpdateChannelStatuses(currentUserId, statusUpdates)
+            }
+            _isProbingAll.value = false
+            _probeProgress.value = null
+            val summary = "Saúde verificada: $onlineCount online, $offlineCount offline" +
+                if (statusUpdates.isNotEmpty()) " (${statusUpdates.size} status atualizado(s))." else "."
+            notifyMessage(summary)
+            if (offlineCount > 0) {
+                fireWebhookIfConfigured("ALERTA_OFFLINE", summary)
+            }
+        }
+    }
+
+    fun removeDuplicateChannels() {
+        val channels = (channelsState.value as? UiState.Success)?.data.orEmpty()
+        if (channels.isEmpty()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.removeDuplicateChannels(currentUserId, channels)
+            _isBusy.value = false
+            result.onSuccess { count ->
+                notifyMessage(
+                    if (count > 0) "$count canal(is) duplicado(s) removido(s)."
+                    else "Nenhuma fonte duplicada encontrada."
+                )
+            }.onFailure { err ->
+                notifyMessage(err.friendlyMessage())
+            }
+        }
+    }
+
+    fun clearLogs() {
+        val logs = (logsState.value as? UiState.Success)?.data.orEmpty()
+        if (logs.isEmpty()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.clearLogs(currentUserId, logs)
+            _isBusy.value = false
+            result.onSuccess { count ->
+                notifyMessage("$count log(s) limpo(s).")
+            }.onFailure { err ->
+                notifyMessage(err.friendlyMessage())
+            }
+        }
+    }
+
+    fun testWebhook(url: String) {
+        val clean = url.trim()
+        if (clean.isBlank()) {
+            notifyMessage("Informe uma URL de webhook antes de testar.")
+            return
+        }
+        val cfg = (panelConfigState.value as? UiState.Success)?.data ?: PanelConfig()
+        viewModelScope.launch {
+            _isTestingWebhook.value = true
+            val res = NetworkHelper.sendWebhook(
+                webhookUrl = clean,
+                event = "TESTE_WEBHOOK",
+                detail = "Teste de conectividade do painel ${cfg.serverName}.",
+                serverName = cfg.serverName
+            )
+            _isTestingWebhook.value = false
+            res.onSuccess { code ->
+                notifyMessage("Webhook entregue com sucesso (HTTP $code)!")
+            }.onFailure { err ->
+                notifyMessage("Falha no webhook: ${err.localizedMessage ?: "erro de rede"}")
+            }
+        }
+    }
+
+    private suspend fun fireWebhookIfConfigured(event: String, detail: String) {
+        val cfg = (panelConfigState.value as? UiState.Success)?.data ?: return
+        val url = cfg.webhookUrl?.trim().orEmpty()
+        if (url.isBlank()) return
+        NetworkHelper.sendWebhook(url, event, detail, cfg.serverName)
+    }
+
+    fun buildBackupJson(): String {
+        val cfg = (panelConfigState.value as? UiState.Success)?.data ?: PanelConfig()
+        val cats = (categoriesState.value as? UiState.Success)?.data.orEmpty()
+        val chs = (channelsState.value as? UiState.Success)?.data.orEmpty()
+        val bqs = (bouquetsState.value as? UiState.Success)?.data.orEmpty()
+        val subs = (subscribersState.value as? UiState.Success)?.data.orEmpty()
+        return BackupHelper.buildPanelBackupJson(cfg, cats, chs, bqs, subs)
+    }
+
     fun detectPublicIp(onDetected: (String) -> Unit = {}) {
         viewModelScope.launch {
             _isFetchingIp.value = true
@@ -320,6 +463,12 @@ class XtreamViewModel(
         }
     }
 
+    fun toggleBouquetActive(bouquet: Bouquet, active: Boolean) {
+        runMutation("Buquê ${if (active) "ativado" else "desativado"}.") {
+            repository.toggleBouquetActive(currentUserId, bouquet, active)
+        }
+    }
+
     fun deleteBouquet(bouquet: Bouquet) {
         runMutation("Buquê removido.") {
             repository.deleteBouquet(currentUserId, bouquet)
@@ -352,6 +501,37 @@ class XtreamViewModel(
         }
     }
 
+    fun createQuickTrialSubscriber(onCreated: (SubscriberLine) -> Unit) {
+        val cfg = (panelConfigState.value as? UiState.Success)?.data ?: PanelConfig()
+        val activeBouquetIds = (bouquetsState.value as? UiState.Success)?.data.orEmpty()
+            .filter { it.activeEnabled }
+            .map { it.id }
+        val trialHours = cfg.defaultTrialHours.coerceIn(1L, 168L)
+        val draft = SubscriberLine(
+            username = M3uHelper.generateUsername("teste"),
+            password = M3uHelper.generatePassword(10),
+            fullName = "Teste Rápido (${trialHours}h)",
+            status = SubscriberStatus.TRIAL.name,
+            maxConnections = 1L,
+            expiresAtEpochMs = System.currentTimeMillis() + TimeUnit.HOURS.toMillis(trialHours),
+            bouquetIds = activeBouquetIds,
+            outputFormat = cfg.defaultOutputFormat,
+            autoRenewEnabled = false
+        )
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.saveSubscriber(currentUserId, draft)
+            _isBusy.value = false
+            result.onSuccess { newId ->
+                val created = draft.copy(id = newId)
+                notifyMessage("Teste de ${trialHours}h gerado: ${created.username}")
+                onCreated(created)
+            }.onFailure { err ->
+                notifyMessage(err.friendlyMessage())
+            }
+        }
+    }
+
     fun runAutomationSweep() {
         val subs = (subscribersState.value as? UiState.Success)?.data.orEmpty()
         viewModelScope.launch {
@@ -359,13 +539,15 @@ class XtreamViewModel(
             val result = repository.runAutomationSweep(currentUserId, subs)
             _isBusy.value = false
             result.onSuccess { (renewed, expired) ->
-                notifyMessage(
-                    if (renewed == 0 && expired == 0) {
-                        "Automação executada: nenhuma linha vencida encontrada."
-                    } else {
-                        "Automação concluída: $renewed renovada(s) e $expired expirada(s)."
-                    }
-                )
+                val msg = if (renewed == 0 && expired == 0) {
+                    "Automação executada: nenhuma linha vencida encontrada."
+                } else {
+                    "Automação concluída: $renewed renovada(s) e $expired expirada(s)."
+                }
+                notifyMessage(msg)
+                if (renewed > 0 || expired > 0) {
+                    fireWebhookIfConfigured("AUTOMACAO_VARREDURA", msg)
+                }
             }.onFailure { err ->
                 notifyMessage(err.friendlyMessage())
             }

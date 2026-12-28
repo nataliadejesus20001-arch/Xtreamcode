@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,6 +80,7 @@ fun BouquetsScreen(
     showAddSheetInitially: Boolean = false,
     onAddSheetConsumed: () -> Unit = {},
     onSaveBouquet: (Bouquet, () -> Unit) -> Unit,
+    onToggleBouquetActive: (Bouquet, Boolean) -> Unit = { _, _ -> },
     onDeleteBouquet: (Bouquet) -> Unit,
     onSaveCategory: (ChannelCategory, () -> Unit) -> Unit,
     onDeleteCategory: (ChannelCategory) -> Unit
@@ -207,7 +209,12 @@ fun BouquetsScreen(
                                                 color = MaterialTheme.colorScheme.primary
                                             )
                                         }
-                                        Row {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Switch(
+                                                checked = bq.activeEnabled,
+                                                onCheckedChange = { active -> onToggleBouquetActive(bq, active) },
+                                                modifier = Modifier.testTag("toggle_bouquet_${bq.id}")
+                                            )
                                             IconButton(onClick = {
                                                 editingBouquet = bq
                                                 showBouquetSheet = true
@@ -461,13 +468,52 @@ private fun BouquetEditorSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
+                var catFilter by remember { mutableStateOf<String?>(null) }
+                val catNames = remember(channels) {
+                    channels.map { it.categoryName }.filter { it.isNotBlank() }.distinct().sorted()
+                }
+                val visibleChannels = remember(channels, catFilter) {
+                    if (catFilter == null) channels
+                    else channels.filter { it.categoryName == catFilter }
+                }
+                if (catNames.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = catFilter == null,
+                            onClick = { catFilter = null },
+                            label = { Text("Todas") }
+                        )
+                        catNames.forEach { cat ->
+                            FilterChip(
+                                selected = catFilter == cat,
+                                onClick = { catFilter = if (catFilter == cat) null else cat },
+                                label = { Text(cat) }
+                            )
+                        }
+                    }
+                    if (catFilter != null) {
+                        TextButton(
+                            onClick = {
+                                val ids = visibleChannels.map { it.id }.toSet()
+                                selectedChannelIds = selectedChannelIds + ids
+                            }
+                        ) {
+                            Text("Marcar todos de \"$catFilter\" (${visibleChannels.size})")
+                        }
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 220.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    channels.forEach { ch ->
+                    visibleChannels.forEach { ch ->
                         val checked = ch.id in selectedChannelIds
                         Row(
                             modifier = Modifier

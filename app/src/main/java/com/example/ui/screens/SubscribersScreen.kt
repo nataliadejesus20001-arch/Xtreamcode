@@ -96,6 +96,7 @@ fun SubscribersScreen(
     onSetStatus: (SubscriberLine, SubscriberStatus) -> Unit,
     onDeleteSubscriber: (SubscriberLine) -> Unit,
     onRunAutomationSweep: () -> Unit,
+    onCreateQuickTrial: ((SubscriberLine) -> Unit) -> Unit = {},
     onCopyText: (String, String) -> Unit
 ) {
     val broadcastColors = LocalBroadcastColors.current
@@ -170,6 +171,20 @@ fun SubscribersScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Button(
+                    onClick = {
+                        onCreateQuickTrial { created ->
+                            credentialsSubscriber = created
+                        }
+                    },
+                    enabled = !isBusy,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("quick_trial_button")
+                ) {
+                    Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Teste ${config.defaultTrialHours}h", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
                 OutlinedButton(
                     onClick = onRunAutomationSweep,
                     enabled = !isBusy,
@@ -813,7 +828,7 @@ private fun SubscriberCredentialsDialog(
     onCopy: (String, String) -> Unit
 ) {
     val context = LocalContext.current
-    val hostUrl = M3uHelper.normalizeHost(config.serverHost, config.serverPort)
+    val hostUrl = M3uHelper.resolveActiveBaseUrl(config)
     val m3uUrl = M3uHelper.buildM3uPlusUrl(config, subscriber)
     val apiUrl = M3uHelper.buildPlayerApiUrl(config, subscriber)
     val directUrl = M3uHelper.buildDirectStreamUrl(config, subscriber, "101")

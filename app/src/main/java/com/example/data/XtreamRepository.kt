@@ -531,6 +531,103 @@ class XtreamRepository(
         }
     }
 
+    suspend fun batchUpdateChannelStatuses(
+        uid: String,
+        updates: Map<String, StreamStatus>
+    ): Result<Int> {
+        val path = "users/$uid/channels"
+        return try {
+            val verifiedUid = requireUserId(uid)
+            if (updates.isEmpty()) return Result.success(0)
+            val entries = updates.entries.toList()
+            for (chunk in entries.chunked(400)) {
+                val batch = db.batch()
+                chunk.forEach { (id, status) ->
+                    val ref = userRoot(verifiedUid).collection("channels").document(id)
+                    batch.update(
+                        ref,
+                        mapOf(
+                            "status" to status.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            val onlineCount = updates.values.count { it == StreamStatus.ONLINE }
+            val offlineCount = updates.values.count { it == StreamStatus.OFFLINE }
+            writeLogInternal(
+                verifiedUid,
+                "SAUDE_FONTES",
+                "Varredura HTTP: $onlineCount online, $offlineCount offline",
+                if (offlineCount > 0) LogSeverity.WARNING else LogSeverity.SUCCESS
+            )
+            Result.success(entries.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeDuplicateChannels(uid: String, channels: List<ChannelStream>): Result<Int> {
+        val path = "users/$uid/channels"
+        return try {
+            val verifiedUid = requireUserId(uid)
+            val seen = mutableSetOf<String>()
+            val duplicates = mutableListOf<ChannelStream>()
+            channels.forEach { ch ->
+                val normalized = ch.streamUrl.trim().lowercase()
+                if (!seen.add(normalized)) {
+                    duplicates.add(ch)
+                }
+            }
+            if (duplicates.isEmpty()) return Result.success(0)
+            for (chunk in duplicates.chunked(400)) {
+                val batch = db.batch()
+                chunk.forEach { dup ->
+                    batch.delete(userRoot(verifiedUid).collection("channels").document(dup.id))
+                }
+                batch.commit().await()
+            }
+            writeLogInternal(
+                verifiedUid,
+                "LIMPEZA_DUPLICADOS",
+                "${duplicates.size} fonte(s) duplicada(s) removida(s)",
+                LogSeverity.INFO
+            )
+            Result.success(duplicates.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearLogs(uid: String, logs: List<ActivityLog>): Result<Int> {
+        val path = "users/$uid/logs"
+        return try {
+            val verifiedUid = requireUserId(uid)
+            val targetIds = logs.map { it.id }.filter { it.isNotBlank() }
+            if (targetIds.isEmpty()) return Result.success(0)
+            for (chunk in targetIds.chunked(400)) {
+                val batch = db.batch()
+                chunk.forEach { id ->
+                    batch.delete(userRoot(verifiedUid).collection("logs").document(id))
+                }
+                batch.commit().await()
+            }
+            Result.success(targetIds.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- Bouquets ---
     suspend fun saveBouquet(uid: String, bouquet: Bouquet): Result<String> {
         val isCreate = bouquet.id.isBlank()
@@ -561,6 +658,33 @@ class XtreamRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, if (isCreate) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleBouquetActive(uid: String, bouquet: Bouquet, active: Boolean): Result<Unit> {
+        val path = "users/$uid/bouquets/${bouquet.id}"
+        return try {
+            val verifiedUid = requireUserId(uid)
+            require(bouquet.id.isNotBlank())
+            userRoot(verifiedUid).collection("bouquets").document(bouquet.id)
+                .update(
+                    mapOf(
+                        "activeEnabled" to active,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            writeLogInternal(
+                verifiedUid,
+                "BUQUE_STATUS",
+                "Buquê '${bouquet.name}' ${if (active) "ativado" else "desativado"}",
+                LogSeverity.INFO
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -726,32 +850,34 @@ class XtreamRepository(
 
             var expiredCount = 0
             var renewedCount = 0
-            val batch = db.batch()
-            overdue.forEach { sub ->
-                val ref = userRoot(verifiedUid).collection("subscribers").document(sub.id)
-                if (sub.autoRenewEnabled && sub.status == SubscriberStatus.ACTIVE.name) {
-                    val newExpiry = now + TimeUnit.DAYS.toMillis(30L)
-                    batch.update(
-                        ref,
-                        mapOf(
-                            "expiresAtEpochMs" to newExpiry,
-                            "updatedAt" to FieldValue.serverTimestamp()
+            for (chunk in overdue.chunked(400)) {
+                val batch = db.batch()
+                chunk.forEach { sub ->
+                    val ref = userRoot(verifiedUid).collection("subscribers").document(sub.id)
+                    if (sub.autoRenewEnabled && sub.status == SubscriberStatus.ACTIVE.name) {
+                        val newExpiry = now + TimeUnit.DAYS.toMillis(30L)
+                        batch.update(
+                            ref,
+                            mapOf(
+                                "expiresAtEpochMs" to newExpiry,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
                         )
-                    )
-                    renewedCount++
-                } else {
-                    batch.update(
-                        ref,
-                        mapOf(
-                            "status" to SubscriberStatus.EXPIRED.name,
-                            "activeConnections" to 0L,
-                            "updatedAt" to FieldValue.serverTimestamp()
+                        renewedCount++
+                    } else {
+                        batch.update(
+                            ref,
+                            mapOf(
+                                "status" to SubscriberStatus.EXPIRED.name,
+                                "activeConnections" to 0L,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
                         )
-                    )
-                    expiredCount++
+                        expiredCount++
+                    }
                 }
+                batch.commit().await()
             }
-            batch.commit().await()
             writeLogInternal(
                 verifiedUid,
                 "AUTOMACAO_VARREDURA",

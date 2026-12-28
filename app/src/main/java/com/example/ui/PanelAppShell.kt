@@ -151,6 +151,9 @@ fun PanelAppShell(
     val probingChannelIds by viewModel.probingChannelIds.collectAsStateWithLifecycle()
     val publicIp by viewModel.publicIp.collectAsStateWithLifecycle()
     val isFetchingIp by viewModel.isFetchingIp.collectAsStateWithLifecycle()
+    val isProbingAll by viewModel.isProbingAll.collectAsStateWithLifecycle()
+    val probeProgress by viewModel.probeProgress.collectAsStateWithLifecycle()
+    val isTestingWebhook by viewModel.isTestingWebhook.collectAsStateWithLifecycle()
 
     var currentDest by remember { mutableStateOf(PanelDestination.DASHBOARD) }
     var triggerAddSheet by remember { mutableStateOf(false) }
@@ -441,10 +444,12 @@ fun PanelAppShell(
                             isBusy = isBusy,
                             onNavigateToChannels = { currentDest = PanelDestination.CHANNELS },
                             onNavigateToSubscribers = { currentDest = PanelDestination.SUBSCRIBERS },
+                            onNavigateToBouquets = { currentDest = PanelDestination.BOUQUETS },
                             onNavigateToSettings = { currentDest = PanelDestination.SETTINGS },
                             onPlayChannel = viewModel::openLivePlayer,
                             onRunAutomationSweep = viewModel::runAutomationSweep,
-                            onLoadTestStreams = viewModel::loadPublicTestStreams
+                            onLoadTestStreams = viewModel::loadPublicTestStreams,
+                            onClearLogs = viewModel::clearLogs
                         )
 
                         PanelDestination.CHANNELS -> ChannelsScreen(
@@ -452,6 +457,8 @@ fun PanelAppShell(
                             categoriesState = categoriesState,
                             probeResults = probeResults,
                             probingChannelIds = probingChannelIds,
+                            isProbingAll = isProbingAll,
+                            probeProgress = probeProgress,
                             isBusy = isBusy,
                             showAddSheetInitially = triggerAddSheet,
                             onAddSheetConsumed = { triggerAddSheet = false },
@@ -460,6 +467,8 @@ fun PanelAppShell(
                             onToggleStatus = viewModel::toggleChannelStatus,
                             onDeleteChannel = viewModel::deleteChannel,
                             onProbeChannel = viewModel::probeChannel,
+                            onProbeAllChannels = { viewModel.probeAllChannels(updateStatusInCloud = true) },
+                            onRemoveDuplicates = viewModel::removeDuplicateChannels,
                             onImportEntries = viewModel::importEntries,
                             onReorganizeCategories = viewModel::reorganizeCategories,
                             onLoadTestStreams = viewModel::loadPublicTestStreams,
@@ -478,6 +487,7 @@ fun PanelAppShell(
                             onSetStatus = viewModel::setSubscriberStatus,
                             onDeleteSubscriber = viewModel::deleteSubscriber,
                             onRunAutomationSweep = viewModel::runAutomationSweep,
+                            onCreateQuickTrial = viewModel::createQuickTrialSubscriber,
                             onCopyText = ::copyToClipboard
                         )
 
@@ -489,6 +499,7 @@ fun PanelAppShell(
                             showAddSheetInitially = triggerAddSheet,
                             onAddSheetConsumed = { triggerAddSheet = false },
                             onSaveBouquet = viewModel::saveBouquet,
+                            onToggleBouquetActive = viewModel::toggleBouquetActive,
                             onDeleteBouquet = viewModel::deleteBouquet,
                             onSaveCategory = viewModel::saveCategory,
                             onDeleteCategory = viewModel::deleteCategory
@@ -501,8 +512,11 @@ fun PanelAppShell(
                             userId = currentUserId,
                             publicIp = publicIp,
                             isFetchingIp = isFetchingIp,
+                            isTestingWebhook = isTestingWebhook,
                             isBusy = isBusy,
                             onDetectPublicIp = viewModel::detectPublicIp,
+                            onTestWebhook = viewModel::testWebhook,
+                            onBuildBackupJson = viewModel::buildBackupJson,
                             onSaveConfig = { cfg -> viewModel.savePanelConfig(cfg) },
                             onLockPanel = {
                                 if (activeConfig.hasPanelCredentials()) {

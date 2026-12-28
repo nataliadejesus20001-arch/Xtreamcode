@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -96,6 +98,8 @@ fun ChannelsScreen(
     categoriesState: UiState<List<ChannelCategory>>,
     probeResults: Map<String, StreamProbeResult>,
     probingChannelIds: Set<String>,
+    isProbingAll: Boolean = false,
+    probeProgress: Pair<Int, Int>? = null,
     isBusy: Boolean,
     showAddSheetInitially: Boolean = false,
     onAddSheetConsumed: () -> Unit = {},
@@ -104,6 +108,8 @@ fun ChannelsScreen(
     onToggleStatus: (ChannelStream, StreamStatus) -> Unit,
     onDeleteChannel: (ChannelStream) -> Unit,
     onProbeChannel: (ChannelStream) -> Unit,
+    onProbeAllChannels: () -> Unit = {},
+    onRemoveDuplicates: () -> Unit = {},
     onImportEntries: (List<ParsedM3uEntry>, () -> Unit) -> Unit,
     onReorganizeCategories: () -> Unit,
     onLoadTestStreams: () -> Unit,
@@ -114,6 +120,23 @@ fun ChannelsScreen(
     val networkStatus = remember(context) { NetworkHelper.getNetworkStatus(context) }
     val channels = (channelsState as? UiState.Success)?.data.orEmpty()
     val categories = (categoriesState as? UiState.Success)?.data.orEmpty()
+
+    val exportM3uLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/x-mpegurl")
+    ) { uri ->
+        if (uri != null && channels.isNotEmpty()) {
+            val content = M3uHelper.exportM3uPlaylist(channels)
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                onCopyText(content, "Arquivo .m3u salvo (${channels.size} canais)!")
+            }.onFailure {
+                onCopyText(content, "Não foi possível salvar arquivo — playlist copiada.")
+            }
+        }
+    }
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
@@ -210,6 +233,29 @@ fun ChannelsScreen(
                     Text("Importar M3U", style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButton(
+                    onClick = onProbeAllChannels,
+                    enabled = channels.isNotEmpty() && !isProbingAll,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("probe_all_channels_button")
+                ) {
+                    if (isProbingAll) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        val prog = probeProgress
+                        Text(
+                            if (prog != null) "Testando ${prog.first}/${prog.second}" else "Testando...",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    } else {
+                        Icon(Icons.Filled.NetworkCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Testar Todas", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                OutlinedButton(
                     onClick = onReorganizeCategories,
                     enabled = channels.isNotEmpty() && !isBusy,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -222,7 +268,7 @@ fun ChannelsScreen(
                 OutlinedButton(
                     onClick = {
                         if (channels.isNotEmpty()) {
-                            onCopyText(M3uHelper.exportM3uPlaylist(channels), "Playlist M3U copiada!")
+                            exportM3uLauncher.launch("xtream_core_lista.m3u")
                         }
                     },
                     enabled = channels.isNotEmpty(),
@@ -231,7 +277,17 @@ fun ChannelsScreen(
                 ) {
                     Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Exportar M3U", style = MaterialTheme.typography.labelLarge)
+                    Text("Exportar .M3U", style = MaterialTheme.typography.labelLarge)
+                }
+                OutlinedButton(
+                    onClick = onRemoveDuplicates,
+                    enabled = channels.size > 1 && !isBusy,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("remove_duplicates_button")
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Limpar Duplicados", style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButton(
                     onClick = onLoadTestStreams,

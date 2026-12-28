@@ -90,10 +90,12 @@ fun DashboardScreen(
     isBusy: Boolean,
     onNavigateToChannels: () -> Unit,
     onNavigateToSubscribers: () -> Unit,
+    onNavigateToBouquets: () -> Unit = {},
     onNavigateToSettings: () -> Unit,
     onPlayChannel: (ChannelStream) -> Unit,
     onRunAutomationSweep: () -> Unit,
-    onLoadTestStreams: () -> Unit
+    onLoadTestStreams: () -> Unit,
+    onClearLogs: () -> Unit = {}
 ) {
     val broadcastColors = LocalBroadcastColors.current
     val config = (panelConfigState as? UiState.Success)?.data ?: PanelConfig()
@@ -348,6 +350,21 @@ fun DashboardScreen(
                 )
             }
 
+            // 3.5 Operational Readiness Checklist
+            item {
+                ReadinessChecklistCard(
+                    config = config,
+                    kpis = kpis,
+                    onNavigateToChannels = onNavigateToChannels,
+                    onNavigateToBouquets = onNavigateToBouquets,
+                    onNavigateToSubscribers = onNavigateToSubscribers,
+                    onNavigateToSettings = onNavigateToSettings,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 720.dp)
+                )
+            }
+
             // 4. Quick Action Shortcuts
             item {
                 Column(
@@ -433,6 +450,8 @@ fun DashboardScreen(
             item {
                 SectionHeader(
                     title = "Log de Automação e Auditoria",
+                    actionLabel = if (logs.isNotEmpty()) "Limpar logs" else null,
+                    onActionClick = if (logs.isNotEmpty()) onClearLogs else null,
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 720.dp)
@@ -458,6 +477,100 @@ fun DashboardScreen(
                             .fillMaxWidth()
                             .widthIn(max = 720.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadinessChecklistCard(
+    config: PanelConfig,
+    kpis: PanelKpis,
+    onNavigateToChannels: () -> Unit,
+    onNavigateToBouquets: () -> Unit,
+    onNavigateToSubscribers: () -> Unit,
+    onNavigateToSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalBroadcastColors.current
+    data class CheckItem(val title: String, val done: Boolean, val onClick: () -> Unit)
+    val items = listOf(
+        CheckItem("Canais cadastrados (${kpis.totalChannels})", kpis.totalChannels > 0, onNavigateToChannels),
+        CheckItem("Buquês configurados (${kpis.totalBouquets})", kpis.totalBouquets > 0, onNavigateToBouquets),
+        CheckItem("Assinantes ativos (${kpis.activeSubscribers + kpis.trialSubscribers})", (kpis.activeSubscribers + kpis.trialSubscribers) > 0, onNavigateToSubscribers),
+        CheckItem("Acesso externo 4G / DDNS", config.externalAccessEnabled && !config.externalHost.isNullOrBlank(), onNavigateToSettings),
+        CheckItem("Login por usuário do painel", config.panelLoginRequired && config.hasPanelCredentials(), onNavigateToSettings),
+        CheckItem("Webhook de automação", !config.webhookUrl.isNullOrBlank(), onNavigateToSettings)
+    )
+    val doneCount = items.count { it.done }
+    val allReady = doneCount == items.size
+
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (allReady) colors.liveGreen.copy(alpha = 0.45f) else colors.borderSubtle
+        ),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Prontidão Operacional",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (allReady) colors.liveGreenContainer else MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = "$doneCount/${items.size} prontos",
+                        fontFamily = MonoFontFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (allReady) colors.liveGreen else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            items.forEach { item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = item.onClick)
+                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (item.done) Icons.Outlined.CheckCircle else Icons.Outlined.WarningAmber,
+                        contentDescription = null,
+                        tint = if (item.done) colors.liveGreen else colors.warningAmber,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (item.done) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!item.done) {
+                        Text(
+                            text = "Configurar",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }
